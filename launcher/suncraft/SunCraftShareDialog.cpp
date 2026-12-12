@@ -265,9 +265,12 @@ bool SunCraftShareDialog::scanFiles()
                     entry["name"] = meta.name;
                     const QString side = meta.side.toString();
                     entry["side"] = side.isEmpty() ? "both" : side;
-                    if (folder == "mods" && !meta.slug.isEmpty()) {
-                        entry["pageUrl"] = curseforge ? "https://www.curseforge.com/minecraft/mc-mods/" + meta.slug
-                                                      : "https://modrinth.com/mod/" + meta.slug;
+                    QString slug = meta.slug;  // can come back as the index file name ("create.pw.toml")
+                    if (slug.endsWith(".pw.toml", Qt::CaseInsensitive))
+                        slug.chop(8);
+                    if (folder == "mods" && !slug.isEmpty()) {
+                        entry["pageUrl"] = curseforge ? "https://www.curseforge.com/minecraft/mc-mods/" + slug
+                                                      : "https://modrinth.com/mod/" + slug;
                     }
                     if (curseforge && meta.url.isEmpty()) {
                         m_scan.blocked++;
