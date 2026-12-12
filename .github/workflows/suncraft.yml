@@ -1,0 +1,100 @@
+name: SunCraft (Windows)
+
+# Builds SunCraft for Windows on every push, and publishes a GitHub release
+# (installer + portable zip) when you push a tag like v1.0.0.
+#
+# Repository secrets (Settings → Secrets and variables → Actions):
+#   MSA_CLIENT_ID       – your Azure app's client ID (Microsoft login). Empty = login disabled.
+#   CURSEFORGE_API_KEY  – your key from console.curseforge.com. Empty = CurseForge browsing disabled.
+
+on:
+  push:
+    branches: ["develop", "main"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  windows:
+    name: Build (Windows-MSVC)
+    runs-on: windows-2022
+
+    permissions:
+      contents: write   # create the release on tags
+      packages: write   # vcpkg binary cache
+      id-token: write
+
+    env:
+      ARTIFACT_NAME: Windows-MSVC-Qt6
+      BUILD_PLATFORM: suncraft
+      BUILD_TYPE: Release
+      CMAKE_PRESET: ci
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+
+      - name: Setup dependencies
+        id: setup-dependencies
+        uses: ./.github/actions/setup-dependencies
+        with:
+          build-type: ${{ env.BUILD_TYPE }}
+          artifact-name: Windows-MSVC
+          vcvars-arch: amd64
+          qt-version: 6.11.2
+
+      - name: Configure project
+        shell: bash
+        env:
+          MSA_CLIENT_ID: ${{ secrets.MSA_CLIENT_ID }}
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+        run: |
+          cmake --preset "$CMAKE_PRESET" \
+            -D VCPKG_HOST_TRIPLET="$VCPKG_TRIPLET" -D VCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET" \
+            -D Launcher_MSA_CLIENT_ID="$MSA_CLIENT_ID" \
+            -D Launcher_CURSEFORGE_API_KEY="$CURSEFORGE_API_KEY"
+
+      - name: Run build
+        shell: bash
+        run: cmake --build --preset "$CMAKE_PRESET" --config "$BUILD_TYPE"
+
+      - name: Run tests
+        shell: bash
+        run: ctest --preset "$CMAKE_PRESET" --build-config "$BUILD_TYPE"
+
+      - name: Get version
+        id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF#refs/tags/v}"; else v="$(git rev-parse --short HEAD)"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Package (Windows)
+        uses: ./.github/actions/package/windows
+        with:
+          version: ${{ steps.version.outputs.version }}
+          build-type: ${{ env.BUILD_TYPE }}
+          artifact-name: Windows-MSVC
+          azure-client-id: ""
+          azure-tenant-id: ""
+          azure-subscription-id: ""
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $portable = "SunCraft-Windows-MSVC-Portable-$env:VERSION.zip"
+          $setup = "SunCraft-Windows-MSVC-Setup-$env:VERSION.exe"
+          Compress-Archive -Path install-portable\* -DestinationPath $portable
+          Copy-Item SunCraft-Setup.exe $setup
+          gh release create "$env:GITHUB_REF_NAME" $setup $portable --title "SunCraft $env:VERSION" --generate-notes

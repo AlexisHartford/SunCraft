@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <radialGradient id="sun" cx="50%" cy="45%" r="60%">
+      <stop offset="0" stop-color="#FFD66B"/>
+      <stop offset="1" stop-color="#F59E0B"/>
+    </radialGradient>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#262A3A"/>
+      <stop offset="1" stop-color="#14161F"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bg)"/>
+  <!-- sun rays -->
+  <g fill="#F5A524" transform="translate(128 112)">
+    <path transform="rotate(0)" d="M-9 -92 L9 -92 L5 -68 L-5 -68 Z"/>
+    <path transform="rotate(45)" d="M-9 -92 L9 -92 L5 -68 L-5 -68 Z"/>
+    <path transform="rotate(90)" d="M-9 -92 L9 -92 L5 -68 L-5 -68 Z"/>
+    <path transform="rotate(135)" d="M-9 -92 L9 -92 L5 -68 L-5 -68 Z"/>
+    <path transform="rotate(180)" d="M-9 -92 L9 -92 L5 -68 L-5 -68 Z"/>
+    <path transform="rotate(225)" d="M-9 -92 L9 -92 L5 -68 L-5 -68 Z"/>
+    <path transform="rotate(270)" d="M-9 -92 L9 -92 L5 -68 L-5 -68 Z"/>
+    <path transform="rotate(315)" d="M-9 -92 L9 -92 L5 -68 L-5 -68 Z"/>
+  </g>
+  <circle cx="128" cy="112" r="58" fill="url(#sun)"/>
+  <!-- block -->
+  <g transform="translate(128 150)">
+    <path d="M0 -36 L58 -8 L0 20 L-58 -8 Z" fill="#6CC04A"/>
+    <path d="M-58 -8 L0 20 L0 84 L-58 56 Z" fill="#8B5A2B"/>
+    <path d="M58 -8 L0 20 L0 84 L58 56 Z" fill="#6E4521"/>
+    <path d="M-58 -8 L0 20 L0 32 L-58 4 Z" fill="#4E9A35"/>
+    <path d="M58 -8 L0 20 L0 32 L58 4 Z" fill="#3F7F2B"/>
+  </g>
+</svg>

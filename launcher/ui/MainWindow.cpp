@@ -413,8 +413,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     // TODO: refresh accounts here?
     // auto accounts = APPLICATION->accounts();
 
-    // load the news
-    {
+    // load the news (SunCraft: hide the news bar when no feed is configured)
+    if (BuildConfig.NEWS_RSS_URL.isEmpty()) {
+        ui->newsToolBar->setVisible(false);
+    } else {
         m_newsChecker->reloadNews();
         updateNewsLabel();
     }

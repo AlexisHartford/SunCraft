@@ -73,6 +73,8 @@ env:
 
 jobs:
   build:
+    # SunCraft fork: only run this upstream job in the Prism Launcher repo
+    if: github.repository == 'PrismLauncher/PrismLauncher'
     name: Build (${{ matrix.system }})
 
     permissions:

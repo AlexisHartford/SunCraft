@@ -1,3 +1,38 @@
+<p align="center"><img alt="SunCraft" src="/program_info/suncraft-logo.svg" width="160"></p>
+
+# SunCraft
+
+SunCraft is a Minecraft launcher for sharing mod packs with friends. It is built on [Prism Launcher](https://prismlauncher.org).
+
+> **SunCraft is not Prism Launcher and is not endorsed by or affiliated with the Prism Launcher project.**
+> Please don't ask the Prism team for help with SunCraft; open an issue here instead.
+
+## Building
+
+GitHub Actions builds Windows on every push (`.github/workflows/suncraft.yml`).
+Download the installer from the run's **Artifacts**.
+Pushing a tag such as `v1.0.0` publishes a release, which installed copies pick up through the built-in updater.
+Bump `Launcher_VERSION_*` in `CMakeLists.txt` to match the tag.
+
+### Repository secrets
+
+Prism Launcher's own API keys were removed, as its forking policy asks. Add yours under *Settings → Secrets and variables → Actions*:
+
+| Secret | What | Without it |
+|---|---|---|
+| `MSA_CLIENT_ID` | Client ID of your Azure app registration, approved by Mojang for Minecraft API access | Microsoft login is disabled |
+| `CURSEFORGE_API_KEY` | Key from https://console.curseforge.com | CurseForge browsing and installs are disabled |
+
+To test before your keys are approved, paste them into SunCraft under *Settings → APIs*. The overrides there are per-install.
+
+**Azure app setup.** Register an app for *Personal Microsoft accounts only* and turn on *Allow public client flows*.
+Add the redirect URI `suncraft://oauth/microsoft` under *Mobile and desktop applications*.
+Then request Minecraft API access from Mojang with that app's client ID.
+
+---
+
+*The original Prism Launcher README follows.*
+
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="/program_info/org.prismlauncher.PrismLauncher.logo-darkmode.svg">
