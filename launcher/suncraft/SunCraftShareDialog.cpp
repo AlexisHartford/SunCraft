@@ -429,6 +429,11 @@ void SunCraftShareDialog::identifyUnlinked()
 // Step 2: update the pack you shared before, or create a new one.
 void SunCraftShareDialog::ensurePack()
 {
+    // A pack was already created by an earlier try in this window that failed later on: reuse it.
+    if (!m_packId.isEmpty()) {
+        uploadNextFile(0);
+        return;
+    }
     if (!m_existingId.isEmpty() && m_ownsExisting && !m_asNew->isChecked()) {
         m_packId = m_existingId;
         uploadNextFile(0);
