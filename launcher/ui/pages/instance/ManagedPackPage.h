@@ -157,3 +157,30 @@ class FlameManagedPackPage final : public ManagedPackPage {
 
     ModPlatform::IndexedPack m_pack;
 };
+
+/** SunCraft: packs installed from the SunCraft pack server (type "suncraft"). */
+class SunCraftManagedPackPage final : public ManagedPackPage {
+    Q_OBJECT
+
+   public:
+    SunCraftManagedPackPage(MinecraftInstance* inst, InstanceWindow* instanceWindow, QWidget* parent = nullptr);
+    ~SunCraftManagedPackPage() override = default;
+
+    QString displayName() const override { return "SunCraft"; }
+    QIcon icon() const override;
+    void parseManagedPack() override;
+    QString url() const override;
+    QString helpPage() const override { return {}; }
+
+   public slots:
+    void suggestVersion() override;
+
+    void update() override;
+    void updateFromFile() override;
+
+   private:
+    void runSunCraftUpdate(const QUrl& source, bool trusted, const QString& version);
+
+    QString m_latestVersion;
+    bool m_requesting = false;
+};

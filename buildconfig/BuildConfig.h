@@ -163,6 +163,11 @@ class Config {
      */
     QString META_URL;
 
+    /**
+     * SunCraft: the pack server (accounts, shared packs)
+     */
+    QString SUNCRAFT_URL;
+
     QString GLFW_LIBRARY_NAME;
     QString OPENAL_LIBRARY_NAME;
     QString SDL_LIBRARY_NAME;

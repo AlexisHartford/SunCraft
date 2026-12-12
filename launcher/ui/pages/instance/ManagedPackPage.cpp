@@ -9,6 +9,9 @@
 #include <QUrlQuery>
 #include "modplatform/ModIndex.h"
 #include "ui_ManagedPackPage.h"
+#include <QJsonArray>
+#include <QJsonObject>
+#include "suncraft/SunCraftAPI.h"
 
 #include <QAbstractItemView>
 #include <QFileDialog>
@@ -28,6 +31,9 @@
 
 ManagedPackPage* ManagedPackPage::createPage(MinecraftInstance* inst, const QString& type, QWidget* parent)
 {
+    if (type == "suncraft") {
+        return new SunCraftManagedPackPage(inst, nullptr, parent);
+    }
     if (type == "modrinth") {
         return new ModrinthManagedPackPage(inst, nullptr, parent);
     }
@@ -522,6 +528,152 @@ void ManagedPackPage::updatePack(const QUrl& url, bool trusted, const QString& v
     extracted->setConfirmUpdate(false);
 
     // Run our task then handle the result
+    auto didSucceed = runUpdateTask(extracted);
+    onUpdateTaskCompleted(didSucceed);
+}
+
+// ---------------------------------------------------------------- SunCraft
+
+SunCraftManagedPackPage::SunCraftManagedPackPage(MinecraftInstance* inst, InstanceWindow* instanceWindow, QWidget* parent)
+    : ManagedPackPage(inst, instanceWindow, parent)
+{
+    Q_ASSERT(inst->isManagedPack());
+    connect(ui->versionsComboBox, &QComboBox::currentIndexChanged, this, &SunCraftManagedPackPage::suggestVersion);
+    connect(ui->updateButton, &QPushButton::clicked, this, &SunCraftManagedPackPage::update);
+    connect(ui->updateFromFileButton, &QPushButton::clicked, this, &SunCraftManagedPackPage::updateFromFile);
+}
+
+QIcon SunCraftManagedPackPage::icon() const
+{
+    return APPLICATION->logo();
+}
+
+QString SunCraftManagedPackPage::url() const
+{
+    return SunCraft::serverUrl();
+}
+
+void SunCraftManagedPackPage::parseManagedPack()
+{
+    if (m_requesting) {
+        return;
+    }
+    m_requesting = true;
+    ui->versionsComboBox->blockSignals(true);
+    ui->versionsComboBox->clear();
+    ui->versionsComboBox->addItem(tr("Loading…"), {});
+    ui->versionsComboBox->blockSignals(false);
+    ui->updateButton->setDisabled(true);
+
+    const QString id = m_inst->getManagedPackID();
+    SunCraft::get("/api/packs/" + QString::fromUtf8(QUrl::toPercentEncoding(id)), this,
+                  [this](const QJsonDocument& doc, const QString& error, int) {
+                      m_requesting = false;
+                      if (!error.isEmpty()) {
+                          setFailState();
+                          ui->changelogTextBrowser->setText(error);
+                          return;
+                      }
+                      const auto pack = doc.object();
+                      m_latestVersion = pack.value("version").toString();
+                      const QString installed = m_inst->getManagedPackVersionID();
+
+                      ui->versionsComboBox->blockSignals(true);
+                      ui->versionsComboBox->clear();
+                      QString label = m_latestVersion;
+                      if (m_latestVersion == installed) {
+                          label += tr(" (installed)");
+                      } else {
+                          label += tr(" (latest)");
+                      }
+                      ui->versionsComboBox->addItem(label, m_latestVersion);
+                      ui->versionsComboBox->setCurrentIndex(0);
+                      ui->versionsComboBox->blockSignals(false);
+
+                      QString html = QString("<h3>%1</h3>").arg(pack.value("name").toString().toHtmlEscaped());
+                      html += tr("<p>Shared by <b>%1</b></p>").arg(pack.value("ownerName").toString().toHtmlEscaped());
+                      if (m_latestVersion == installed) {
+                          html += tr("<p>You have the newest version (%1).</p>").arg(installed.toHtmlEscaped());
+                      } else {
+                          html += tr("<p><b>Update available:</b> %1 → %2</p>").arg(installed.toHtmlEscaped(), m_latestVersion.toHtmlEscaped());
+                      }
+                      const QString description = pack.value("description").toString();
+                      if (!description.isEmpty()) {
+                          html += "<p>" + description.toHtmlEscaped().replace("\n", "<br/>") + "</p>";
+                      }
+                      if (pack.value("preparingFiles").toInt() > 0) {
+                          html += tr("<p>The server is still preparing this version — try again in a minute.</p>");
+                      }
+                      ui->changelogTextBrowser->setHtml(html);
+                      m_loaded = true;
+                      suggestVersion();
+                  });
+}
+
+void SunCraftManagedPackPage::suggestVersion()
+{
+    if (m_latestVersion.isEmpty()) {
+        ui->updateButton->setDisabled(true);
+        return;
+    }
+    ManagedPackPage::suggestVersion();
+    if (m_latestVersion == m_inst->getManagedPackVersionID()) {
+        ui->updateButton->setText(tr("Reinstall"));
+    }
+}
+
+void SunCraftManagedPackPage::update()
+{
+    if (m_latestVersion.isEmpty()) {
+        return;
+    }
+    runSunCraftUpdate(SunCraft::mrpackUrl(m_inst->getManagedPackID()), true, m_latestVersion);
+}
+
+void SunCraftManagedPackPage::updateFromFile()
+{
+    auto output = QFileDialog::getOpenFileUrl(this, tr("Choose update file"), QDir::homePath(), tr("SunCraft / Modrinth pack") + " (*.mrpack *.zip)");
+    if (output.isEmpty()) {
+        return;
+    }
+    runSunCraftUpdate(output, false, QString());
+}
+
+void SunCraftManagedPackPage::runSunCraftUpdate(const QUrl& source, bool trusted, const QString& version)
+{
+    const QString confirm = tr("You are about to update \"%1\" to version %2.\n"
+                               "Mods from the pack are replaced; your worlds, settings and screenshots stay.\n"
+                               "If you changed the pack yourself, make a backup copy of the instance first.\n\n"
+                               "Update now?")
+                                .arg(m_inst->name(), version.isEmpty() ? tr("from the file") : version);
+    auto response = CustomMessageBox::selectable(this, tr("Confirm Update"), confirm, QMessageBox::Question,
+                                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes)
+                        ->exec();
+    if (response != QMessageBox::Yes) {
+        return;
+    }
+
+    QMap<QString, QString> extraInfo;
+    extraInfo.insert("pack_id", "suncraft:" + m_inst->getManagedPackID());
+    extraInfo.insert("pack_version_id", version.isEmpty() ? m_inst->getManagedPackVersionID() : version);
+    extraInfo.insert("original_instance_id", m_inst->id());
+
+    auto* extracted = new InstanceImportTask(source, trusted, this, std::move(extraInfo));
+    if (version.isEmpty()) {
+        extracted->setName(m_inst->name());
+    } else {
+        extracted->setOriginalName(m_inst->getManagedPackName(), version);
+        const QString oldVersion = m_inst->getManagedPackVersionName();
+        QString newName = m_inst->name();
+        if (!oldVersion.isEmpty()) {
+            newName.replace(oldVersion, version);
+        }
+        extracted->setName(newName);
+    }
+    extracted->setGroup(APPLICATION->instances()->getInstanceGroup(m_inst->id()));
+    extracted->setIcon(m_inst->iconKey());
+    extracted->setConfirmUpdate(false);
+
     auto didSucceed = runUpdateTask(extracted);
     onUpdateTaskCompleted(didSucceed);
 }

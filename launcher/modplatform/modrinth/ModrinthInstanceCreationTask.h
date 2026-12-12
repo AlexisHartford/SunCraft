@@ -53,6 +53,8 @@ class ModrinthCreationTask final : public InstanceTask {
     void setManagedPack(BaseInstance* instance);
 
     [[nodiscard]] bool promptForUntrustedMods();
+    /// SunCraft: files the server can't give a download link for (blocked by their CurseForge authors)
+    [[nodiscard]] bool handleSunCraftBlockedFiles(const QString& mcPath);
 
    private:
     QWidget* m_parent = nullptr;

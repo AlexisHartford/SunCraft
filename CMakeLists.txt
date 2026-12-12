@@ -202,6 +202,9 @@ set(Launcher_UPDATER_GITHUB_REPO "https://github.com/AlexisHartford/SunCraft" CA
 # Name to help updater identify valid artifacts
 set(Launcher_BUILD_ARTIFACT "" CACHE STRING "Artifact name to help the updater identify valid artifacts.")
 
+# SunCraft pack server (accounts + shared packs)
+set(Launcher_SUNCRAFT_URL "https://packs.galaxyvr.net" CACHE STRING "URL of the SunCraft pack server.")
+
 # The metadata server
 set(Launcher_META_URL "https://meta.prismlauncher.org/v1/" CACHE STRING "URL to fetch Launcher's meta files from.")
 

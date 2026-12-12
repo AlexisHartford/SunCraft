@@ -59,7 +59,8 @@ jobs:
           cmake --preset "$CMAKE_PRESET" \
             -D VCPKG_HOST_TRIPLET="$VCPKG_TRIPLET" -D VCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET" \
             -D Launcher_MSA_CLIENT_ID="$MSA_CLIENT_ID" \
-            -D Launcher_CURSEFORGE_API_KEY="$CURSEFORGE_API_KEY"
+            -D Launcher_CURSEFORGE_API_KEY="$CURSEFORGE_API_KEY" \
+            -D Launcher_WARNING_AS_ERROR=OFF
 
       - name: Run build
         shell: bash

@@ -113,6 +113,9 @@
 #include "ui/themes/ThemeManager.h"
 #include "ui/widgets/EditableLabel.h"
 
+#include "suncraft/SunCraftAccountDialog.h"
+#include "suncraft/SunCraftShareDialog.h"
+
 #include "minecraft/PackProfile.h"
 #include "minecraft/VersionFile.h"
 #include "minecraft/WorldList.h"
@@ -235,6 +238,38 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         exportInstanceMenu->addAction(ui->actionExportInstanceMrPack);
         exportInstanceMenu->addAction(ui->actionExportInstanceFlamePack);
         ui->actionExportInstance->setMenu(exportInstanceMenu);
+    }
+
+    // SunCraft: account, shared packs and the Share button
+    {
+        auto* suncraftMenu = new QMenu(tr("&SunCraft"), this);
+        auto* accountAction = suncraftMenu->addAction(APPLICATION->logo(), tr("SunCraft &account…"));
+        connect(accountAction, &QAction::triggered, this, [this] {
+            SunCraftAccountDialog dialog(this);
+            dialog.exec();
+        });
+        auto* browseAction = suncraftMenu->addAction(QIcon::fromTheme("new"), tr("&Browse shared packs…"));
+        connect(browseAction, &QAction::triggered, this, [this] { addInstance(); });
+        suncraftMenu->addSeparator();
+
+        m_actionShareSunCraft = new QAction(APPLICATION->logo(), tr("Share on SunCraft…"), this);
+        m_actionShareSunCraft->setToolTip(tr("Share the selected instance as a pack your friends can install (or update the one you shared)"));
+        connect(m_actionShareSunCraft, &QAction::triggered, this, &MainWindow::shareOnSunCraft);
+        suncraftMenu->addAction(m_actionShareSunCraft);
+
+        // toolbar button with the same menu
+        auto* suncraftButton = new QAction(APPLICATION->logo(), tr("SunCraft"), this);
+        suncraftButton->setToolTip(tr("Your SunCraft account and shared packs"));
+        suncraftButton->setMenu(suncraftMenu);
+        ui->mainToolBar->insertAction(ui->actionFoldersButton, suncraftButton);
+        if (auto* button = dynamic_cast<QToolButton*>(ui->mainToolBar->widgetForAction(suncraftButton))) {
+            button->setPopupMode(QToolButton::InstantPopup);
+        }
+
+        // menu bar (when enabled) + the instance's right-click menu / side toolbar
+        ui->menuBar->insertMenu(ui->helpMenu->menuAction(), suncraftMenu);
+        ui->fileMenu->insertAction(ui->actionCopyInstance, m_actionShareSunCraft);
+        ui->instanceToolBar->insertActionAfter(ui->actionExportInstance, m_actionShareSunCraft);
     }
 
     // hide, disable and show stuff
@@ -1874,6 +1909,21 @@ void MainWindow::setInstanceActionsEnabled(bool enabled)
     ui->actionDeleteInstance->setEnabled(enabled);
     ui->actionCopyInstance->setEnabled(enabled);
     ui->actionCreateInstanceShortcut->setEnabled(enabled);
+    if (m_actionShareSunCraft != nullptr) {
+        m_actionShareSunCraft->setEnabled(enabled);
+    }
+}
+
+void MainWindow::shareOnSunCraft()
+{
+    if (m_selectedInstance == nullptr) {
+        return;
+    }
+    if (!SunCraftAccountDialog::ensureLoggedIn(this)) {
+        return;
+    }
+    SunCraftShareDialog dialog(m_selectedInstance, this);
+    dialog.exec();
 }
 
 void MainWindow::refreshCurrentInstance()

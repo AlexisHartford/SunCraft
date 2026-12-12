@@ -1020,6 +1020,16 @@ SET(LAUNCHER_SOURCES
     ui/pages/modplatform/ImportPage.cpp
     ui/pages/modplatform/ImportPage.h
 
+    # SunCraft: accounts + shared packs
+    suncraft/SunCraftAPI.cpp
+    suncraft/SunCraftAPI.h
+    suncraft/SunCraftAccountDialog.cpp
+    suncraft/SunCraftAccountDialog.h
+    suncraft/SunCraftPage.cpp
+    suncraft/SunCraftPage.h
+    suncraft/SunCraftShareDialog.cpp
+    suncraft/SunCraftShareDialog.h
+
     ui/pages/modplatform/OptionalModDialog.cpp
     ui/pages/modplatform/OptionalModDialog.h
 

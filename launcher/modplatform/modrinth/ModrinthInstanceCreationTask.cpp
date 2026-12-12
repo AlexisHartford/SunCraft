@@ -21,12 +21,16 @@
 #include "modplatform/ModIndex.h"
 #include "settings/INISettingsObject.h"
 
+#include "ui/dialogs/BlockedModsDialog.h"
 #include "ui/dialogs/CustomMessageBox.h"
 #include "ui/dialogs/UntrustedModsDialog.h"
 #include "ui/pages/modplatform/OptionalModDialog.h"
 
 #include <QAbstractButton>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QHash>
 #include <vector>
 
@@ -211,6 +215,11 @@ void ModrinthCreationTask::createInstance()
         return;
     }
 
+    if (!handleSunCraftBlockedFiles(mcPath)) {
+        emitAborted();
+        return;
+    }
+
     QString configPath = FS::PathCombine(m_stagingPath, "instance.cfg");
     auto instanceSettings = std::make_unique<INISettingsObject>(configPath);
     m_newInstance = std::make_unique<MinecraftInstance>(m_globalSettings, std::move(instanceSettings), m_stagingPath);
@@ -233,7 +242,7 @@ void ModrinthCreationTask::createInstance()
 
     if (m_instIcon != "default") {
         m_newInstance->setIconKey(m_instIcon);
-    } else if (!m_managedId.isEmpty()) {
+    } else if (!m_managedId.isEmpty() && !m_managedId.startsWith("suncraft:")) {
         m_newInstance->setIconKey("modrinth");
     }
 
@@ -519,6 +528,11 @@ ModrinthCreationTask::~ModrinthCreationTask()
 
 void ModrinthCreationTask::setManagedPack(BaseInstance* instance)
 {
+    // SunCraft: packs from the SunCraft server are managed as type "suncraft" (id = server pack id)
+    if (m_managedId.startsWith("suncraft:")) {
+        instance->setManagedPack("suncraft", m_managedId.mid(9), m_managedName, m_managedVersionId, version());
+        return;
+    }
     // Don't add managed info to packs without an ID (most likely imported from ZIP)
     if (!m_managedId.isEmpty()) {
         instance->setManagedPack("modrinth", m_managedId, m_managedName, m_managedVersionId, version());
@@ -572,4 +586,87 @@ void ModrinthCreationTask::finishInstall()
         }
     }
     downloadFiles(m_newInstance.get());
+}
+
+/// SunCraft: some CurseForge authors don't allow launchers to download their files. The SunCraft server lists
+/// those in "suncraft.json" inside the .mrpack; the player downloads them by hand (the dialog watches the
+/// Downloads folder), or on an update we reuse the copy that is already in the old instance.
+bool ModrinthCreationTask::handleSunCraftBlockedFiles(const QString& mcPath)
+{
+    const QString listPath = FS::PathCombine(m_stagingPath, "suncraft.json");
+    if (!QFile::exists(listPath)) {
+        return true;
+    }
+    QFile listFile(listPath);
+    if (!listFile.open(QIODevice::ReadOnly)) {
+        return true;
+    }
+    const auto doc = QJsonDocument::fromJson(listFile.readAll());
+    listFile.close();
+    QFile::remove(listPath);
+
+    QString oldGameRoot;
+    if (m_oldInstance.has_value() && m_oldInstance.value() != nullptr) {
+        oldGameRoot = m_oldInstance.value()->gameRoot();
+    }
+
+    QList<BlockedMod> blocked;
+    for (const auto& value : doc.object().value("blocked").toArray()) {
+        const auto obj = value.toObject();
+        const QString fileName = FS::RemoveInvalidPathChars(obj.value("fileName").toString());
+        const QString folder = obj.value("folder").toString("mods");
+        if (fileName.isEmpty() || folder.contains("..") || fileName.contains("/") || fileName.contains("\\")) {
+            continue;
+        }
+        // Already in the instance we are updating? Then just carry it over.
+        if (!oldGameRoot.isEmpty()) {
+            const QString oldPath = FS::PathCombine(oldGameRoot, folder, fileName);
+            if (QFile::exists(oldPath)) {
+                const QString dest = FS::PathCombine(mcPath, folder, fileName);
+                FS::ensureFilePathExists(dest);
+                if (FS::copy(oldPath, dest)()) {
+                    continue;
+                }
+            }
+        }
+        BlockedMod mod;
+        mod.name = fileName;
+        mod.websiteUrl = obj.value("pageUrl").toString();
+        mod.hash = obj.value("sha1").toString();
+        mod.matched = false;
+        mod.localPath = "";
+        mod.targetFolder = folder;
+        mod.disabled = obj.value("optional").toBool(false) && !obj.value("defaultEnabled").toBool(true);
+        blocked.append(mod);
+    }
+    if (blocked.isEmpty()) {
+        return true;
+    }
+
+    BlockedModsDialog dialog(m_parent, tr("A few files need one click"),
+                             tr("The authors of these files don't allow launchers to download them.<br/>"
+                                "Click each link, press Download on the website, and SunCraft picks the file up from your "
+                                "Downloads folder automatically."),
+                             blocked, "sha1");
+    dialog.setModal(true);
+    if (dialog.exec() == 0) {
+        return false;
+    }
+
+    for (const auto& mod : blocked) {
+        if (!mod.matched) {
+            qWarning() << mod.name << "was not provided, the pack may not start without it";
+            continue;
+        }
+        QString dest = FS::PathCombine(mcPath, mod.targetFolder, mod.name);
+        if (mod.disabled) {
+            dest += ".disabled";
+        }
+        FS::ensureFilePathExists(dest);
+        const bool ok = mod.move ? FS::move(mod.localPath, dest) : FS::copy(mod.localPath, dest)();
+        if (!ok) {
+            qWarning() << "Could not copy" << mod.localPath << "to" << dest;
+        }
+    }
+    return true;
 }

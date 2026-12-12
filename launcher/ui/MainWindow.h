@@ -40,6 +40,7 @@
 
 #pragma once
 
+#include <QAction>
 #include <QMainWindow>
 #include <QProcess>
 #include <QTimer>
@@ -237,6 +238,7 @@ class MainWindow : public QMainWindow {
     void setSelectedInstanceById(const QString& id);
     void updateStatusCenter();
     void setInstanceActionsEnabled(bool enabled);
+    void shareOnSunCraft();  // SunCraft
 
     void runModalTask(Task* task);
     void instanceFromInstanceTask(InstanceTask* task);
@@ -262,6 +264,7 @@ class MainWindow : public QMainWindow {
     unique_qobject_ptr<NewsChecker> m_newsChecker;
 
     MinecraftInstance* m_selectedInstance = nullptr;
+    QAction* m_actionShareSunCraft = nullptr;  // SunCraft
     QString m_currentInstIcon;
 
     // managed by the application object

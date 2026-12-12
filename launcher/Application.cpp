@@ -902,6 +902,11 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         // Custom Microsoft Authentication Client ID
         m_settings->registerSetting("MSAClientIDOverride", "");
 
+        // SunCraft account (pack server login) + optional server override
+        m_settings->registerSetting("SunCraftServerOverride", "");
+        m_settings->registerSetting("SunCraftToken", "");
+        m_settings->registerSetting("SunCraftUsername", "");
+
         // Custom Flame API Key
         m_settings->registerSetting({ "FlameKeyOverride", "CFKeyOverride" }, "");
 
