@@ -182,7 +182,13 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
     if (!url.isEmpty()) {
         QUrl actualUrl(url);
         const auto packId = extraInfo.value("pack_id");
-        if (actualUrl.scheme().compare("modrinth", Qt::CaseInsensitive) == 0 && !packId.isEmpty()) {
+        if (packId.startsWith("suncraft:")) {
+            auto* page = dynamic_cast<SunCraftPage*>(m_container->getPage("suncraft"));
+            if (page) {
+                page->selectPackById(packId.mid(9));
+                m_container->selectPage(page->id());
+            }
+        } else if (actualUrl.scheme().compare("modrinth", Qt::CaseInsensitive) == 0 && !packId.isEmpty()) {
             auto* page = dynamic_cast<ModrinthPage*>(m_container->getPage("modrinth"));
             if (page) {
                 m_searchTerm = "#" + packId;

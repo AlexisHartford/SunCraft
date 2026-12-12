@@ -34,6 +34,9 @@ class SunCraftPage : public QWidget, public BasePage {
     void openedImpl() override;
     void retranslate() override {}
 
+    /** Selects a pack by its server id (used by suncraft://pack/<id> links). */
+    void selectPackById(const QString& packId);
+
    private:
     void refresh();
     void findShareCode();
@@ -56,4 +59,5 @@ class SunCraftPage : public QWidget, public BasePage {
     QHash<QString, QString> m_iconFiles;  // id -> local icon file
     QJsonObject m_current;                // full pack of the selected item
     bool m_loadedOnce = false;
+    QString m_pendingPackId;              // from a link, selected once the list has loaded
 };

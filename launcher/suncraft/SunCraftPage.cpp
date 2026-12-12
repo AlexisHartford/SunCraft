@@ -134,6 +134,12 @@ void SunCraftPage::refresh()
         for (const auto& value : doc.array()) {
             addPack(value.toObject());
         }
+        if (!m_pendingPackId.isEmpty()) {
+            const QString pending = m_pendingPackId;
+            m_pendingPackId.clear();
+            selectPackById(pending);
+            return;
+        }
         if (m_list->count() == 0) {
             m_details->setHtml(tr("<p>No packs yet. Share one from any instance with <b>Share on SunCraft</b>.</p>"));
             m_dialog->setSuggestedPack();
@@ -141,6 +147,22 @@ void SunCraftPage::refresh()
             m_list->setCurrentRow(0);
         }
     });
+}
+
+void SunCraftPage::selectPackById(const QString& packId)
+{
+    if (!m_loadedOnce) {
+        m_pendingPackId = packId;  // refresh() picks it up when the page opens
+        return;
+    }
+    SunCraft::get("/api/packs/" + QString::fromUtf8(QUrl::toPercentEncoding(packId)), this,
+                  [this](const QJsonDocument& doc, const QString& error, int) {
+                      if (!error.isEmpty()) {
+                          m_details->setHtml(tr("<p><b>Couldn't open that pack.</b></p><p>%1</p>").arg(error.toHtmlEscaped()));
+                          return;
+                      }
+                      addPack(doc.object(), true);
+                  });
 }
 
 void SunCraftPage::findShareCode()

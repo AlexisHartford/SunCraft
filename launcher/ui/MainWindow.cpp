@@ -1008,6 +1008,16 @@ void MainWindow::processURLs(QList<QUrl> urls)
                 continue;
             }
 
+            // SunCraft: suncraft://pack/<id> (the "Install in SunCraft" buttons on the pack website)
+            if (url.scheme() == BuildConfig.LAUNCHER_APP_BINARY_NAME && url.host().toLower() == "pack") {
+                const QString packId = url.path().mid(1).trimmed();
+                if (!packId.isEmpty()) {
+                    extra_info.insert("pack_id", "suncraft:" + packId);
+                    addInstance(url.toString(), extra_info);
+                }
+                continue;
+            }
+
             const bool isExternalURLImport = (url.host().toLower() == "import") || (url.path().startsWith("/import", Qt::CaseInsensitive));
 
             QUrl dl_url;

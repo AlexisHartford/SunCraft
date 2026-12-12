@@ -35,6 +35,7 @@
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/PackProfile.h"
 #include "modplatform/ModIndex.h"
+#include "modplatform/helpers/HashUtils.h"
 #include "modplatform/packwiz/Packwiz.h"
 
 namespace {
@@ -203,7 +204,7 @@ QString SunCraftShareDialog::loaderUid(QString* loaderName) const
     return {};
 }
 
-bool SunCraftShareDialog::scanFiles(Scan& scan)
+bool SunCraftShareDialog::scanFiles()
 {
     const QString root = m_instance->gameRoot();
     for (const auto& folder : kFolders) {
@@ -227,7 +228,7 @@ bool SunCraftShareDialog::scanFiles(Scan& scan)
         for (const auto& info : dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot)) {
             const QString fileName = info.fileName();
             if (fileName.endsWith(".disabled") || fileName.startsWith('.')) {
-                scan.skippedDisabled++;
+                m_scan.skippedDisabled++;
                 continue;
             }
             if (fileName.contains('"') || fileName.contains('/') || fileName.contains('\\')) {
@@ -269,24 +270,22 @@ bool SunCraftShareDialog::scanFiles(Scan& scan)
                                                       : "https://modrinth.com/mod/" + meta.slug;
                     }
                     if (curseforge && meta.url.isEmpty()) {
-                        scan.blocked++;
+                        m_scan.blocked++;
                     }
                     linked = true;
-                    scan.fromPlatforms++;
+                    m_scan.fromPlatforms++;
                 }
             }
             if (!linked) {
                 entry["name"] = info.completeBaseName();
                 entry["side"] = "both";
-                if (!m_serverCustom.contains(path + "|" + sha1)) {
-                    scan.uploadPaths << path;
-                    scan.uploadBytes += size;
-                }
+                // Ask the server to look it up on CurseForge/Modrinth before deciding to upload it.
+                m_scan.unlinkedMurmur2.insert(m_scan.files.size(), Hashing::hash(info.absoluteFilePath(), Hashing::Algorithm::Murmur2));
             }
-            scan.files.append(entry);
+            m_scan.files.append(entry);
         }
     }
-    return !scan.files.isEmpty();
+    return !m_scan.files.isEmpty();
 }
 
 QString SunCraftShareDialog::buildOverridesZip()
@@ -324,6 +323,28 @@ QString SunCraftShareDialog::buildOverridesZip()
     return zipPath;
 }
 
+QString SunCraftShareDialog::summary() const
+{
+    QString text = tr("%1 files: %2 linked from CurseForge/Modrinth, %3 of your own to upload (%4 MB).")
+                       .arg(m_scan.files.size())
+                       .arg(m_scan.fromPlatforms)
+                       .arg(m_scan.uploadPaths.size())
+                       .arg(m_scan.uploadBytes / (1024.0 * 1024.0), 0, 'f', 1);
+    if (m_scan.blocked > 0) {
+        text += tr(" %1 of them block launchers, so friends will be asked to download those by hand.").arg(m_scan.blocked);
+    }
+    return text;
+}
+
+void SunCraftShareDialog::fail(const QString& message)
+{
+    if (!m_overridesZip.isEmpty()) {
+        QFile::remove(m_overridesZip);
+        m_overridesZip.clear();
+    }
+    setBusy(false, tr("Sharing failed: %1").arg(message));
+}
+
 void SunCraftShareDialog::startShare()
 {
     if (!SunCraftAccountDialog::ensureLoggedIn(this)) {
@@ -335,32 +356,84 @@ void SunCraftShareDialog::startShare()
     }
 
     setBusy(true, tr("Looking at the instance's files…"));
-    Scan scan;
-    if (!scanFiles(scan)) {
+    m_scan = Scan();
+    if (!scanFiles()) {
         setBusy(false, tr("This instance has no mods, resource packs or shaders to share."));
         return;
     }
-    const QString overridesZip = m_includeConfigs->isChecked() ? buildOverridesZip() : QString();
-
-    QString summary = tr("%1 files: %2 linked from CurseForge/Modrinth, %3 of your own to upload (%4 MB).")
-                          .arg(scan.files.size())
-                          .arg(scan.fromPlatforms)
-                          .arg(scan.uploadPaths.size())
-                          .arg(scan.uploadBytes / (1024.0 * 1024.0), 0, 'f', 1);
-    if (scan.blocked > 0) {
-        summary += tr(" %1 of them block launchers, so friends will be asked to download those by hand.").arg(scan.blocked);
-    }
-    m_status->setText(summary);
-
-    if (!m_existingId.isEmpty() && m_ownsExisting && !m_asNew->isChecked()) {
-        publish(m_existingId, scan, overridesZip);
-    } else {
-        createPackThenPublish(scan, overridesZip);
-    }
+    m_overridesZip = m_includeConfigs->isChecked() ? buildOverridesZip() : QString();
+    identifyUnlinked();
 }
 
-void SunCraftShareDialog::createPackThenPublish(const Scan& scan, const QString& overridesZip)
+// Step 1: files without Prism metadata (e.g. a pack imported from a CurseForge zip) are looked up by hash,
+// so they get linked instead of uploaded.
+void SunCraftShareDialog::identifyUnlinked()
 {
+    if (m_scan.unlinkedMurmur2.isEmpty()) {
+        ensurePack();
+        return;
+    }
+    QJsonArray items;
+    for (auto it = m_scan.unlinkedMurmur2.constBegin(); it != m_scan.unlinkedMurmur2.constEnd(); ++it) {
+        const auto entry = m_scan.files.at(it.key()).toObject();
+        QJsonObject item;
+        item["path"] = entry.value("path").toString();
+        item["sha1"] = entry.value("sha1").toString();
+        item["murmur2"] = it.value();
+        items.append(item);
+    }
+    m_status->setText(tr("Looking up %1 files on CurseForge and Modrinth…").arg(items.size()));
+
+    QJsonObject wrapper;  // sendJson takes an object; the server reads the "items" array
+    wrapper["items"] = items;
+    SunCraft::sendJson("POST", "/api/manage/identify", wrapper, this, [this](const QJsonDocument& doc, const QString& error, int) {
+        QHash<QString, QJsonObject> found;
+        if (error.isEmpty()) {
+            for (const auto& value : doc.array()) {
+                const auto obj = value.toObject();
+                found.insert(obj.value("path").toString(), obj);
+            }
+        }
+        for (auto it = m_scan.unlinkedMurmur2.constBegin(); it != m_scan.unlinkedMurmur2.constEnd(); ++it) {
+            auto entry = m_scan.files.at(it.key()).toObject();
+            const QString path = entry.value("path").toString();
+            if (found.contains(path)) {
+                const auto match = found.value(path);
+                entry["provider"] = match.value("provider").toString();
+                entry["projectId"] = match.value("projectId").toString();
+                entry["fileId"] = match.value("fileId").toString();
+                entry["url"] = match.value("url").toString();
+                entry["pageUrl"] = match.value("pageUrl").toString();
+                if (!match.value("name").toString().isEmpty()) {
+                    entry["name"] = match.value("name").toString();
+                }
+                if (!match.value("side").toString().isEmpty()) {
+                    entry["side"] = match.value("side").toString();
+                }
+                m_scan.fromPlatforms++;
+                if (match.value("provider").toString() == "curseforge" && match.value("url").toString().isEmpty()) {
+                    m_scan.blocked++;
+                }
+                m_scan.files.replace(it.key(), entry);
+            } else if (!m_serverCustom.contains(path + "|" + entry.value("sha1").toString())) {
+                m_scan.uploadPaths << path;
+                m_scan.uploadBytes += static_cast<qint64>(entry.value("size").toDouble());
+            }
+        }
+        m_scan.unlinkedMurmur2.clear();
+        m_status->setText(summary());
+        ensurePack();
+    });
+}
+
+// Step 2: update the pack you shared before, or create a new one.
+void SunCraftShareDialog::ensurePack()
+{
+    if (!m_existingId.isEmpty() && m_ownsExisting && !m_asNew->isChecked()) {
+        m_packId = m_existingId;
+        uploadNextFile(0);
+        return;
+    }
     QString loader;
     const QString loaderVersion = loaderUid(&loader);
     QJsonObject body;
@@ -370,20 +443,100 @@ void SunCraftShareDialog::createPackThenPublish(const Scan& scan, const QString&
     body["minecraftVersion"] = m_instance->getPackProfile()->getComponentVersion("net.minecraft");
     body["loader"] = loader.isEmpty() ? "neoforge" : loader;
     body["loaderVersion"] = loaderVersion;
-    // The server keeps its own default otherwise; use the instance's max memory as the recommendation.
     body["recommendedRamMb"] = m_instance->settings()->get("MaxMemAlloc").toInt();
 
-    SunCraft::sendJson("POST", "/api/manage/packs", body, this, [this, scan, overridesZip](const QJsonDocument& doc, const QString& error, int) {
+    SunCraft::sendJson("POST", "/api/manage/packs", body, this, [this](const QJsonDocument& doc, const QString& error, int) {
         if (!error.isEmpty()) {
-            setBusy(false, error);
+            fail(error);
             return;
         }
-        m_serverCustom.clear();
-        publish(doc.object().value("id").toString(), scan, overridesZip);
+        m_packId = doc.object().value("id").toString();
+        uploadNextFile(0);
     });
 }
 
-void SunCraftShareDialog::publish(const QString& packId, const Scan& scan, const QString& overridesZip)
+// Step 3: your own files, one request each (keeps every upload under proxy limits like Cloudflare's 100 MB).
+void SunCraftShareDialog::uploadNextFile(int index)
+{
+    if (index >= m_scan.uploadPaths.size()) {
+        uploadOverrides();
+        return;
+    }
+    const QString path = m_scan.uploadPaths.at(index);
+    const QString absolute = FS::PathCombine(m_instance->gameRoot(), path);
+    auto* file = new QFile(absolute);
+    if (!file->open(QIODevice::ReadOnly)) {
+        delete file;
+        fail(tr("Couldn't read %1").arg(path));
+        return;
+    }
+    m_status->setText(summary() + "\n" + tr("Uploading %1 (%2 of %3)…").arg(QFileInfo(absolute).fileName()).arg(index + 1).arg(m_scan.uploadPaths.size()));
+
+    auto* multi = new QHttpMultiPart(QHttpMultiPart::FormDataType);
+    file->setParent(multi);
+    QHttpPart pathPart;
+    pathPart.setHeader(QNetworkRequest::ContentDispositionHeader, "form-data; name=\"path\"");
+    pathPart.setBody(path.toUtf8());
+    multi->append(pathPart);
+    QHttpPart filePart;
+    filePart.setHeader(QNetworkRequest::ContentDispositionHeader,
+                       QString("form-data; name=\"file\"; filename=\"%1\"").arg(QFileInfo(absolute).fileName()));
+    filePart.setHeader(QNetworkRequest::ContentTypeHeader, "application/octet-stream");
+    filePart.setBodyDevice(file);
+    multi->append(filePart);
+
+    QNetworkReply* reply = SunCraft::postMultipart(
+        "/api/manage/packs/" + QString::fromUtf8(QUrl::toPercentEncoding(m_packId)) + "/custom-file", multi, this,
+        [this, index, path](const QJsonDocument&, const QString& error, int status) {
+            if (!error.isEmpty()) {
+                fail(status == 413 ? tr("%1 is too big to upload through the server's proxy (max 100 MB per file).").arg(path) : error);
+                return;
+            }
+            uploadNextFile(index + 1);
+        });
+    connect(reply, &QNetworkReply::uploadProgress, this, [this](qint64 sent, qint64 total) {
+        if (total > 0) {
+            m_progress->setRange(0, 1000);
+            m_progress->setValue(static_cast<int>(sent * 1000 / total));
+        }
+    });
+}
+
+// Step 4: the config folders as one zip (also its own request).
+void SunCraftShareDialog::uploadOverrides()
+{
+    if (m_overridesZip.isEmpty()) {
+        publish();
+        return;
+    }
+    auto* file = new QFile(m_overridesZip);
+    if (!file->open(QIODevice::ReadOnly)) {
+        delete file;
+        publish();
+        return;
+    }
+    m_status->setText(summary() + "\n" + tr("Uploading config files…"));
+    auto* multi = new QHttpMultiPart(QHttpMultiPart::FormDataType);
+    file->setParent(multi);
+    QHttpPart part;
+    part.setHeader(QNetworkRequest::ContentDispositionHeader, "form-data; name=\"file\"; filename=\"overrides.zip\"");
+    part.setHeader(QNetworkRequest::ContentTypeHeader, "application/zip");
+    part.setBodyDevice(file);
+    multi->append(part);
+    SunCraft::postMultipart("/api/manage/packs/" + QString::fromUtf8(QUrl::toPercentEncoding(m_packId)) + "/overrides", multi, this,
+                            [this](const QJsonDocument&, const QString& error, int status) {
+                                QFile::remove(m_overridesZip);
+                                m_overridesZip.clear();
+                                if (!error.isEmpty()) {
+                                    fail(status == 413 ? tr("The config files are over 100 MB. Untick \"Include config files\" and try again.") : error);
+                                    return;
+                                }
+                                publish();
+                            });
+}
+
+// Step 5: the file list itself (small: everything was linked or uploaded already).
+void SunCraftShareDialog::publish()
 {
     QString loader;
     const QString loaderVersion = loaderUid(&loader);
@@ -400,7 +553,7 @@ void SunCraftShareDialog::publish(const QString& packId, const Scan& scan, const
     if (!m_version->text().trimmed().isEmpty()) {
         manifest["version"] = m_version->text().trimmed();
     }
-    manifest["files"] = scan.files;
+    manifest["files"] = m_scan.files;
 
     auto* multi = new QHttpMultiPart(QHttpMultiPart::FormDataType);
     QHttpPart manifestPart;
@@ -408,34 +561,13 @@ void SunCraftShareDialog::publish(const QString& packId, const Scan& scan, const
     manifestPart.setBody(QJsonDocument(manifest).toJson(QJsonDocument::Compact));
     multi->append(manifestPart);
 
-    auto addFilePart = [multi](const QString& fieldName, const QString& absolutePath) {
-        auto* file = new QFile(absolutePath, multi);
-        if (!file->open(QIODevice::ReadOnly)) {
-            return;
-        }
-        QHttpPart part;
-        part.setHeader(QNetworkRequest::ContentDispositionHeader,
-                       QString("form-data; name=\"%1\"; filename=\"%2\"").arg(fieldName, QFileInfo(absolutePath).fileName()));
-        part.setHeader(QNetworkRequest::ContentTypeHeader, "application/octet-stream");
-        part.setBodyDevice(file);
-        multi->append(part);
-    };
-    for (const auto& path : scan.uploadPaths) {
-        addFilePart(path, FS::PathCombine(m_instance->gameRoot(), path));
-    }
-    if (!overridesZip.isEmpty()) {
-        addFilePart("overrides", overridesZip);
-    }
-
-    m_status->setText(m_status->text() + "\n" + tr("Uploading…"));
-    QNetworkReply* reply = SunCraft::postMultipart(
-        "/api/manage/packs/" + QString::fromUtf8(QUrl::toPercentEncoding(packId)) + "/publish", multi, this,
-        [this, overridesZip](const QJsonDocument& doc, const QString& error, int) {
-            if (!overridesZip.isEmpty()) {
-                QFile::remove(overridesZip);
-            }
+    m_status->setText(summary() + "\n" + tr("Publishing…"));
+    m_progress->setRange(0, 0);
+    SunCraft::postMultipart(
+        "/api/manage/packs/" + QString::fromUtf8(QUrl::toPercentEncoding(m_packId)) + "/publish", multi, this,
+        [this](const QJsonDocument& doc, const QString& error, int) {
             if (!error.isEmpty()) {
-                setBusy(false, tr("Sharing failed: %1").arg(error));
+                fail(error);
                 return;
             }
             const auto pack = doc.object();
@@ -447,8 +579,9 @@ void SunCraftShareDialog::publish(const QString& packId, const Scan& scan, const
 
             QString message = tr("<p><b>%1</b> is shared as version %2.</p>")
                                   .arg(pack.value("name").toString().toHtmlEscaped(), version.toHtmlEscaped());
-            message += tr("<p>Share code: <b style='font-size:16px'>%1</b><br/>Friends open <i>Add Instance → SunCraft</i> and type it in.</p>")
-                           .arg(pack.value("shareCode").toString().toHtmlEscaped());
+            message += tr("<p>Share code: <b style='font-size:16px'>%1</b><br/>Friends open <i>Add Instance → SunCraft</i> and type it in, "
+                          "or find it on %2.</p>")
+                           .arg(pack.value("shareCode").toString().toHtmlEscaped(), SunCraft::serverUrl().toHtmlEscaped());
             if (pack.value("preparingFiles").toInt() > 0) {
                 message += tr("<p>The server needs a minute to finish preparing %1 file(s) before it can be installed.</p>")
                                .arg(pack.value("preparingFiles").toInt());
@@ -456,11 +589,4 @@ void SunCraftShareDialog::publish(const QString& packId, const Scan& scan, const
             QMessageBox::information(this, tr("Shared!"), message);
             accept();
         });
-
-    connect(reply, &QNetworkReply::uploadProgress, this, [this](qint64 sent, qint64 total) {
-        if (total > 0) {
-            m_progress->setRange(0, 1000);
-            m_progress->setValue(static_cast<int>(sent * 1000 / total));
-        }
-    });
 }

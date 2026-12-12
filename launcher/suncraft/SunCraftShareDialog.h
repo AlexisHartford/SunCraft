@@ -7,6 +7,7 @@
 
 #include <QDialog>
 #include <QJsonArray>
+#include <QHash>
 #include <QJsonObject>
 #include <QSet>
 #include <QStringList>
@@ -28,8 +29,9 @@ class SunCraftShareDialog : public QDialog {
 
    private:
     struct Scan {
-        QJsonArray files;        // PublishFile entries
+        QJsonArray files;         // PublishFile entries
         QStringList uploadPaths;  // relative paths that must be uploaded (your own files)
+        QHash<int, QString> unlinkedMurmur2;  // index in files -> CurseForge fingerprint, for files without metadata
         qint64 uploadBytes = 0;
         int fromPlatforms = 0;
         int blocked = 0;
@@ -38,13 +40,21 @@ class SunCraftShareDialog : public QDialog {
 
     void loadExisting();
     void startShare();
-    bool scanFiles(Scan& scan);
+    bool scanFiles();
+    void identifyUnlinked();
+    void ensurePack();
+    void uploadNextFile(int index);
+    void uploadOverrides();
+    void publish();
     QString buildOverridesZip();
-    void createPackThenPublish(const Scan& scan, const QString& overridesZip);
-    void publish(const QString& packId, const Scan& scan, const QString& overridesZip);
+    void fail(const QString& message);
     void setBusy(bool busy, const QString& message);
     QString loaderUid(QString* loaderName) const;
+    QString summary() const;
 
+    Scan m_scan;
+    QString m_packId;       // pack being published to
+    QString m_overridesZip; // temp zip of config folders
     MinecraftInstance* m_instance = nullptr;
     QString m_existingId;            // pack this instance came from / was shared as
     bool m_ownsExisting = false;
